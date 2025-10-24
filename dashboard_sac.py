@@ -728,7 +728,7 @@ col6, col7, col8 = st.columns(3)
 
 with col6:
     with st.spinner('Calculando FCR...'):
-        fcr_value = calculate_fcr(df, fecha_inicio, fecha_fin, window_hours=48)
+        fcr_value = calculate_fcr(df_filtered, fecha_inicio, fecha_fin, window_hours=48)
     st.metric(
         "🎯 FCR (First Contact Resolution)",
         f"{fcr_value:.2f}%",
@@ -885,29 +885,45 @@ with tab2:
         st.plotly_chart(fig_categories, use_container_width=True)
     
     with col_g4:
-        # Utilización de agentes
+    # Utilización de agentes
         agent_metrics = df_filtered.groupby('responsible_email').agg({
             'conversation_id': 'count',
             'difficulty_index': 'mean'
         }).reset_index()
         agent_metrics.columns = ['Agente', 'Conversaciones', 'Complejidad Promedio']
-        agent_metrics['Conversaciones Ajustadas'] = (
-            agent_metrics['Conversaciones'] * agent_metrics['Complejidad Promedio']
-        ).round(2)
-        agent_metrics = agent_metrics.sort_values('Conversaciones Ajustadas', ascending=False).head(10)
         
-        fig_agents = px.bar(
-            agent_metrics,
-            y='Agente',
-            x='Conversaciones Ajustadas',
-            orientation='h',
-            title="👥 Top 10 Agentes (ajustado por complejidad)",
-            color='Complejidad Promedio',
-            color_continuous_scale='RdYlGn_r',
-            text=agent_metrics['Conversaciones Ajustadas'].apply(lambda x: f'{x:.0f}')
+        # Normalizar complejidad a escala 0-1 para mejor visualización
+        agent_metrics['Complejidad Normalizada'] = (
+            (agent_metrics['Complejidad Promedio'] - agent_metrics['Complejidad Promedio'].min()) / 
+            (agent_metrics['Complejidad Promedio'].max() - agent_metrics['Complejidad Promedio'].min())
         )
-        fig_agents.update_traces(textposition='outside', textfont_size=11)
-        fig_agents.update_layout(yaxis={'categoryorder': 'total ascending'})
+        
+        agent_metrics = agent_metrics.sort_values('Conversaciones', ascending=False).head(10)
+        
+        fig_agents = go.Figure()
+        
+        # Barra principal: conversaciones
+        fig_agents.add_trace(go.Bar(
+            y=agent_metrics['Agente'],
+            x=agent_metrics['Conversaciones'],
+            orientation='h',
+            name='Conversaciones',
+            marker_color=agent_metrics['Complejidad Promedio'],
+            marker_colorscale='RdYlGn_r',
+            marker_colorbar=dict(title="Complejidad<br>Promedio"),
+            text=agent_metrics['Conversaciones'],
+            textposition='outside',
+            hovertemplate='<b>%{y}</b><br>' +
+                        'Conversaciones: %{x:,}<br>' +
+                        'Complejidad: %{marker.color:.2f}<br>' +
+                        '<extra></extra>'
+        ))
+        
+        fig_agents.update_layout(
+            title="👥 Top 10 Agentes por Volumen (Color = Complejidad)",
+            yaxis={'categoryorder': 'total ascending'},
+            showlegend=False
+        )
         fig_agents = create_plotly_theme(fig_agents, height=500)
         st.plotly_chart(fig_agents, use_container_width=True)
 
@@ -974,12 +990,20 @@ with tab3:
         if len(df_sentiment) > 0:
             df_sentiment['sentiment_range'] = pd.cut(
                 df_sentiment['ai_sentiment_score'],
-                bins=[-1, -0.5, 0, 0.5, 1],
-                labels=['😢 Muy Negativo', '😟 Negativo', '😊 Positivo', '😄 Muy Positivo']
+                bins=[-1, -0.6, -0.2, 0.2, 0.6, 1],
+                labels=[
+                    '😡 Terrible',
+                    '🙁 Malo',
+                    '😐 Normal',
+                    '🙂 Bueno',
+                    '🤩 Excelente'
+                ],
+                include_lowest=True
             )
             
             sentiment_dist = df_sentiment['sentiment_range'].value_counts().reset_index()
             sentiment_dist.columns = ['Sentimiento', 'Cantidad']
+            sentiment_dist = sentiment_dist.sort_values('Sentimiento')  # Para mantener el orden lógico
             
             fig_sentiment = px.bar(
                 sentiment_dist,
@@ -988,10 +1012,11 @@ with tab3:
                 title=f"😊 Distribución del Sentimiento ({len(df_sentiment):,} evaluados)",
                 color='Sentimiento',
                 color_discrete_map={
-                    '😢 Muy Negativo': '#991b1b',
-                    '😟 Negativo': '#f87171',
-                    '😊 Positivo': '#86efac',
-                    '😄 Muy Positivo': '#166534'
+                    '😡 Terrible': '#991b1b',
+                    '🙁 Malo': '#f87171',
+                    '😐 Normal': '#d4d4d4',
+                    '🙂 Bueno': '#86efac',
+                    '🤩 Excelente': '#166534'
                 },
                 text='Cantidad'
             )
